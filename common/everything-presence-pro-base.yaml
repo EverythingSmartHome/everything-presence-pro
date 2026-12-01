@@ -521,6 +521,21 @@ script:
           ESP_LOGD("control_leds", "Called - api_connected (subscribed): %d, led_mode: %s",
                    id(api_id).is_connected_with_state_subscription(), id(led_mode_select).current_option().c_str());
 
+          // Stop the per-mode scripts, but only when the branch below will
+          // write the LED. Mirrors control_leds_connecting's status LED test.
+          const bool will_write = id(api_id).is_connected_with_state_subscription() ||
+                                  id(status_led_select).current_option() == "Enabled";
+          if (will_write) {
+            id(control_leds_connecting).stop();
+            id(control_leds_manual).stop();
+            id(control_leds_environmental).stop();
+            id(control_leds_presence).stop();
+            id(control_leds_environmental_presence).stop();
+            id(control_leds_motion_only).stop();
+            id(alternate_presence_environmental).stop();
+            id(update_environmental_led).stop();
+          }
+
           // No API connection
           if (!id(api_id).is_connected_with_state_subscription()) {
             ESP_LOGD("control_leds", "Executing control_leds_connecting (no API)");
@@ -556,6 +571,7 @@ script:
   - id: control_leds_connecting
     then:
       - if:
+          # Mirrored by the stop guard in control_leds - keep the two in sync
           condition:
             lambda: 'return id(status_led_select).current_option() == "Enabled";'
           then:
