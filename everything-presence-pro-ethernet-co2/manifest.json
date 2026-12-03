@@ -2,9 +2,9 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "601db7f833d0a40cdd1f87d9ba1b1c61",
+    "md5": "1e0d6c2772c25ac7d8a54aaf7c354fb8",
     "summary": "Breaking change: Polygon zones only + automatic migration",
-    "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.0"
+    "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.1"
   },
   "parts": [
     {
