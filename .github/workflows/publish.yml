@@ -156,6 +156,91 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Detected version: $VERSION"
 
+      # Make sure a GitHub Release exists for this version so the OTA
+      # release_url resolves, and take its body as the OTA summary.
+      # Idempotent: an existing release (including a hand-written body) is
+      # never modified, so re-running for the same version is safe.
+      - name: Ensure GitHub release exists
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TAG="v${VERSION}"
+          if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it unchanged."
+          elif gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag $TAG exists without a release; creating release for the existing tag."
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
+              || echo "::warning::Could not create release $TAG (it may have been created concurrently)."
+          else
+            echo "Creating release $TAG at $GITHUB_SHA."
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+              || echo "::warning::Could not create release $TAG (it may have been created concurrently)."
+          fi
+
+          BODY_FILE="${RUNNER_TEMP}/release-body.md"
+          : > "$BODY_FILE"
+          RELEASE_URL="https://github.com/${GH_REPO}/releases/tag/${TAG}"
+          if gh release view "$TAG" --json body --jq '.body' > "$BODY_FILE"; then
+            URL=$(gh release view "$TAG" --json url --jq '.url' || true)
+            if [ -n "$URL" ]; then RELEASE_URL="$URL"; fi
+          else
+            echo "::warning::Release $TAG could not be read; using the fallback summary."
+            : > "$BODY_FILE"
+          fi
+          echo "url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
+
+          # Build a plain-text digest (max 255 chars, Home Assistant's
+          # release_summary limit). The body is read from a file and written
+          # to GITHUB_OUTPUT with a random heredoc delimiter, so its content is
+          # never interpreted as shell code.
+          BODY_FILE="$BODY_FILE" node - <<'NODE'
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const MAX = 255;
+          const version = process.env.VERSION;
+          const body = fs.readFileSync(process.env.BODY_FILE, 'utf8');
+          let skipSection = false;
+          const lines = body
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => {
+              if (/^#{1,6}(\s|$)/.test(l)) {
+                // Skip the auto-generated "New Contributors" section.
+                skipSection = /new contributors/i.test(l);
+                return false;
+              }
+              return !skipSection && l && !/full changelog/i.test(l) && !/^([-*_])\1{2,}$/.test(l);
+            })
+            .map((l) => l
+              .replace(/^([*+-]|\d+[.)])\s+/, '')
+              .replace(/\s+by @[\w-]+(\[bot\])? in https?:\/\/\S+$/, '')
+              .replace(/\s+in https:\/\/github\.com\/\S+\/pull\/\d+$/, '')
+              .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+              .replace(/(\*\*|__|`)/g, '')
+              .trim())
+            .filter(Boolean);
+          let summary = '';
+          for (const line of lines) {
+            if (!summary) summary = line;
+            else summary += (/[.!?:;]$/.test(summary) ? ' ' : '; ') + line;
+          }
+          if (!summary) summary = `Everything Presence Pro v${version}. See the release notes for details.`;
+          const chars = Array.from(summary);
+          if (chars.length > MAX) {
+            let cut = chars.slice(0, MAX - 1).join('');
+            const space = cut.lastIndexOf(' ');
+            if (space > MAX - 40) cut = cut.slice(0, space);
+            summary = cut.replace(/[\s;,.:]+$/, '') + '…';
+          }
+          const delim = `SUMMARY_${crypto.randomBytes(16).toString('hex')}`;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `summary<<${delim}\n${summary}\n${delim}\n`);
+          console.log(`OTA summary (${Array.from(summary).length} chars): ${summary}`);
+          NODE
+
       - name: Download packaged firmware
         uses: actions/download-artifact@v4
         with:
@@ -174,8 +259,8 @@ jobs:
 
       - name: Patch manifests with release notes
         env:
-          RELEASE_SUMMARY: "Breaking change: Polygon zones only + automatic migration"
-          RELEASE_URL: "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v${{ steps.version.outputs.version }}"
+          RELEASE_SUMMARY: ${{ steps.release.outputs.summary }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
         working-directory: output
         run: |
           node - <<'NODE'
