@@ -1,17 +1,17 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-04T09:43:21.199Z",
+  "generatedAt": "2026-12-04T09:56:06.804Z",
   "product": {
     "id": "everything-presence-pro",
     "displayName": "Everything Presence Pro",
-    "latestVersion": "1.3.1"
+    "latestVersion": "1.3.2"
   },
   "firmwares": [
     {
-      "version": "1.3.1",
+      "version": "1.3.2",
       "channel": "stable",
       "releaseDate": "2026-12-04",
-      "releaseNotes": "Breaking change: Polygon zones only + automatic migration. Details: https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.1",
+      "releaseNotes": "Breaking change: Polygon zones only + automatic migration. Details: https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.2",
       "minPreviousVersion": "1.0.0",
       "variants": [
         {
