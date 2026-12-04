@@ -46,6 +46,12 @@ globals:
     type: unsigned long
     initial_value: '0'
     restore_value: False
+  # Set once the stuck-target reset has been sent for the current frozen
+  # episode; cleared when Target 1 moves, disappears or is filtered/masked.
+  - id: target1_reset_done
+    type: bool
+    initial_value: 'false'
+    restore_value: False
   - id: entities_update_count
     type: unsigned int
     restore_value: False
@@ -87,10 +93,17 @@ interval:
           if (id(ld2450_stale_reset).state && id(extra_entities) >= 3) {
             unsigned long now = millis();
             unsigned long timeout_ms = (unsigned long)(id(ld2450_stale_timeout).state * 1000);
-            if ((now - id(target1_last_update)) > timeout_ms && id(ld2450_target1_active).state == true) {
+            // Reset at most once per frozen episode. The flag is cleared by the
+            // frame handler when Target 1 moves, disappears or is filtered, so
+            // a target that is still frozen after the reset never causes a
+            // reset loop. Only overflow-safe (now - stamp) comparisons are used.
+            if (!id(target1_reset_done) &&
+                id(ld2450_target1_active).state == true &&
+                (now - id(target1_last_update)) > timeout_ms) {
               ESP_LOGD("LD2450", "Stale target, clearing");
+              id(target1_reset_done) = true;
+              id(target1_last_update) = now;
               id(reboot_ld2450_sensor).press();
-              id(target1_last_update) = now + 3000; //Prevent another reset for at least 3s
             }
           }
 
@@ -901,12 +914,31 @@ uart:
           if ((now - id(mmwave_update_time)) <= id(mmwave_update_interval)) { 
             return;
           };
-          id(mmwave_update_time) = now;
 
-          if (bytes.size() != 30) {
-            ESP_LOGW("LD2450", "Expected 30 bytes but received %hu!", bytes.size());
+          // Only a 30-byte frame with the AA FF 03 00 header is a tracking frame.
+          const bool valid_frame = bytes.size() == 30 &&
+            bytes[0] == 0xAA && bytes[1] == 0xFF && bytes[2] == 0x03 && bytes[3] == 0x00;
+          if (!valid_frame) {
+            // Command acknowledgements (FD FC FB FA ... 04 03 02 01), e.g. the
+            // replies to the restart/config sequence, are not tracking frames
+            // and may be joined with other bytes in one buffer. Ignore quietly.
+            const size_t n = bytes.size();
+            bool is_ack = n >= 4 && bytes[0] == 0xFD && bytes[1] == 0xFC && bytes[2] == 0xFB && bytes[3] == 0xFA;
+            for (size_t i = 0; !is_ack && i + 4 <= n; i++) {
+              if (bytes[i] == 0x04 && bytes[i + 1] == 0x03 && bytes[i + 2] == 0x02 && bytes[i + 3] == 0x01) {
+                is_ack = true;
+              }
+            }
+            if (is_ack) {
+              ESP_LOGV("LD2450", "Ignoring command ACK buffer (%u bytes)", (unsigned) n);
+            } else {
+              ESP_LOGW("LD2450", "Expected 30 bytes but received %hu!", bytes.size());
+            }
             return;
           }
+
+          // Only an accepted frame uses up the update slot.
+          id(mmwave_update_time) = now;
 
           bool update_entities = false;
           if(id(extra_entities) != 0) {
@@ -1123,10 +1155,18 @@ uart:
                       id(ld2450_target1_x).publish_state(p1_x);
                       id(ld2450_target1_y).publish_state(p1_y);
                       id(target1_last_update) = now;
+                      id(target1_reset_done) = false;
                     }
                 }
               }
             }
+          }
+
+          // Target 1 not reported, beyond max distance or masked by an
+          // exclusion zone: it is not stuck, so re-arm the stuck-target reset.
+          if (!p1_detected) {
+            id(target1_last_update) = now;
+            id(target1_reset_done) = false;
           }
 
           if (update_entities && !p1_detected && !target_masked && !freeze_target(0)) {
