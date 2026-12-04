@@ -2,8 +2,8 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "806ec2edcaa0fc274cd063b9a284ff4a",
-    "summary": "Breaking change: Polygon zones only + automatic migration",
+    "md5": "7b54b0f3e9fd3286f788d5a30eb9dbc7",
+    "summary": "Add \"Motion and Presence\" relay trigger mode; Investigate ESPHome 2026.10.0 build failure and dangling URL pointer in Everything Presence Pro; Extend Temperature Calibration range to -25 °C / +5 °C; Feature Request: Add Advanced Relay Filtering…",
     "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.1"
   },
   "parts": [
