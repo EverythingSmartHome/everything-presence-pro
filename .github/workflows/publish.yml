@@ -10,10 +10,24 @@ on:
       - '**.yaml'
 
 permissions:
-  contents: write
-  pages: write
+  contents: read
 
 jobs:
+  test-scripts:
+    name: Run script tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Node tests
+        run: node --test scripts/*.test.js
+
   # Ethernet variants
   publish-epp-ethernet:
     name: Publish Everything Presence Pro Ethernet
@@ -126,7 +140,11 @@ jobs:
   generate-firmware-index:
     name: Generate Firmware Index and Publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
     needs:
+      - test-scripts
       - publish-epp-ethernet
       - publish-epp-ethernet-ble
       - publish-epp-ethernet-co2
@@ -254,8 +272,10 @@ jobs:
           cp -R static/* output/
 
       - name: Generate firmware index
+        env:
+          RELEASE_SUMMARY: ${{ steps.release.outputs.summary }}
         run: |
-          node scripts/generate-firmware-index.js --version "${{ steps.version.outputs.version }}" --output-dir output
+          node scripts/generate-firmware-index.js --version "${{ steps.version.outputs.version }}" --summary "$RELEASE_SUMMARY" --output-dir output
 
       - name: Patch manifests with release notes
         env:

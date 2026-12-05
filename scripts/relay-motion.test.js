@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const yaml = fs.readFileSync(path.join(__dirname, '../common/everything-presence-pro-base.yaml'), 'utf8');
+const yaml = fs.readFileSync(path.join(__dirname, '../common/everything-presence-pro-base.yaml'), 'utf8').replace(/\r\n/g, '\n');
 // Execute the actual raw filter and expiry bodies with lightweight ESPHome mocks.
 function body(start, end) {
   return yaml.split(start)[1].split(end)[0]
