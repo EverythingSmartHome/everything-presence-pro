@@ -53,6 +53,8 @@ test('generateFirmwareIndex emits all 8 variants with passed summary', () => {
 test('OTA manifest flow waits for check completion, verifies firmware_url, and gates HTTP fallback', () => {
   assert.match(baseYaml, /add_on_state_callback\(\[\]\(\)\s*\{\s*id\(manifest_check_seq\)\+\+;/);
   assert.match(baseYaml, /- id: apply_manifest_url\n\s+mode: single/);
+  assert.match(baseYaml, /static std::string s_manifest_url;\n\s+s_manifest_url = manifest_url;/);
+  assert.match(baseYaml, /set_source_url\(s_manifest_url\.c_str\(\)\);/);
   assert.match(baseYaml, /id\(update_http_request\)\.status_clear_error\(\);/);
   assert.match(baseYaml, /id\(update_http_request\)\.update_info\.firmware_url/);
   assert.match(baseYaml, /condition:\s*\n\s+lambda: 'return id\(manifest_matched\);'\s*\n\s+then:\s*\n\s+- update\.perform:/);

@@ -892,8 +892,12 @@ script:
           id(manifest_matched) = false;
           id(manifest_check_before) = id(manifest_check_seq);
           id(update_http_request).status_clear_error();
-          ESP_LOGI("firmware", "Checking update manifest: %s", manifest_url.c_str());
-          id(update_http_request).set_source_url(manifest_url.c_str());
+          // Keep static storage so ESPHome 2026.10.x (which stores the raw pointer
+          // instead of copying it) never reads freed script-parameter memory.
+          static std::string s_manifest_url;
+          s_manifest_url = manifest_url;
+          ESP_LOGI("firmware", "Checking update manifest: %s", s_manifest_url.c_str());
+          id(update_http_request).set_source_url(s_manifest_url.c_str());
       - component.update: update_http_request
       - wait_until:
           condition:
