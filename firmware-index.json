@@ -1,17 +1,17 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-07T15:23:06.350Z",
+  "generatedAt": "2026-12-07T16:18:27.063Z",
   "product": {
     "id": "everything-presence-pro",
     "displayName": "Everything Presence Pro",
-    "latestVersion": "1.3.2"
+    "latestVersion": "1.3.3"
   },
   "firmwares": [
     {
-      "version": "1.3.2",
+      "version": "1.3.3",
       "channel": "stable",
       "releaseDate": "2026-12-07",
-      "releaseNotes": "Firmware version 1.3.1 release weirdness; Auto-Clear Stuck Targets resets the LD2450 every second once triggered, freezing tracking until reboot; Release 1.3.2. Details: https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.2",
+      "releaseNotes": "Fixes Wi-Fi dropouts on the Wi-Fi + Bluetooth builds: Bluetooth scanning no longer holds the shared radio continuously, so the device stays reachable in Home Assistant. Apply Update now reliably installs the firmware variant you selected. Bluetooth… Details: https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.3",
       "minPreviousVersion": "1.0.0",
       "variants": [
         {
