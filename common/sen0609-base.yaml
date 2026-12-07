@@ -1,7 +1,41 @@
+esphome:
+  on_boot:
+    # List form so this merges with the on_boot list in the variant YAMLs.
+    - priority: -100
+      then:
+        - globals.set:
+            id: dfrobot_initialized
+            value: 'true'
+
 globals:
   - id: dfrobot_factory_resetting
     type: bool
     initial_value: 'false'
+  - id: dfrobot_initialized
+    type: bool
+    initial_value: 'false'
+
+script:
+  # Serialize all SEN0609 configuration writes so concurrent slider/switch
+  # changes cannot interleave sensorStop / saveConfig / sensorStart on UART.
+  - id: dfrobot_send_config
+    mode: queued
+    parameters:
+      cmd: string
+      save_delay_ms: int
+    then:
+      - switch.turn_off: dfrobot_sensor
+      - delay: 1s
+      - uart.write:
+          id: uart_bus_dfrobot
+          data: !lambda |-
+            return std::vector<unsigned char>(cmd.begin(), cmd.end());
+      - delay: 1s
+      - uart.write:
+          id: uart_bus_dfrobot
+          data: "saveConfig\r\n"
+      - delay: !lambda 'return static_cast<uint32_t>(save_delay_ms);'
+      - switch.turn_on: dfrobot_sensor
 
 binary_sensor:
   - platform: gpio
@@ -36,30 +70,17 @@ switch:
     entity_category: config
     disabled_by_default: true
     optimistic: true
+    restore_mode: DISABLED
     turn_on_action:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "setUartOutput 1 1\r\n"
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 3s
-      - switch.turn_on: dfrobot_sensor
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: "setUartOutput 1 1\r\n"
+          save_delay_ms: 3000
     turn_off_action:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "setUartOutput 1 0\r\n"
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 3s
-      - switch.turn_on: dfrobot_sensor
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: "setUartOutput 1 0\r\n"
+          save_delay_ms: 3000
 
   - platform: template
     name: Static Presence Target Output
@@ -68,30 +89,17 @@ switch:
     disabled_by_default: true
     optimistic: true
     assumed_state: false
+    restore_mode: DISABLED
     turn_on_action:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "setUartOutput 2 1 1 1\r\n"
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 3s
-      - switch.turn_on: dfrobot_sensor
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: "setUartOutput 2 1 1 1\r\n"
+          save_delay_ms: 3000
     turn_off_action:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "setUartOutput 2 0\r\n"
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 3s
-      - switch.turn_on: dfrobot_sensor
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: "setUartOutput 2 0\r\n"
+          save_delay_ms: 3000
 
 number:
   - platform: template
@@ -140,19 +148,10 @@ number:
           condition:
             lambda: 'return !id(dfrobot_factory_resetting);'
           then:
-            - switch.turn_off: dfrobot_sensor
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: !lambda |-
-                  auto ms = str_sprintf("setTrigRange %.1f\r\n", x);
-                  return std::vector<unsigned char>(ms.begin(), ms.end());
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "saveConfig\r\n"
-            - delay: 1s
-            - switch.turn_on: dfrobot_sensor
+            - script.execute:
+                id: dfrobot_send_config
+                cmd: !lambda 'return str_sprintf("setTrigRange %.1f\r\n", x);'
+                save_delay_ms: 1000
 
   - platform: template
     name: Static Presence Timeout
@@ -172,19 +171,10 @@ number:
           condition:
             lambda: 'return !id(dfrobot_factory_resetting);'
           then:
-            - switch.turn_off: dfrobot_sensor
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: !lambda |-
-                  auto ms = str_sprintf("setLatency %.2f %.0f\r\n", id(dfrobot_on_delay).state, id(dfrobot_off_delay).state);
-                  return std::vector<unsigned char>(ms.begin(), ms.end());
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "saveConfig\r\n"
-            - delay: 1s
-            - switch.turn_on: dfrobot_sensor
+            - script.execute:
+                id: dfrobot_send_config
+                cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", id(dfrobot_on_delay).state, x);'
+                save_delay_ms: 1000
 
   - platform: template
     name: Static Presence On Delay
@@ -204,19 +194,10 @@ number:
           condition:
             lambda: 'return !id(dfrobot_factory_resetting);'
           then:
-            - switch.turn_off: dfrobot_sensor
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: !lambda |-
-                  auto ms = str_sprintf("setLatency %.2f %.0f\r\n", id(dfrobot_on_delay).state, id(dfrobot_off_delay).state);
-                  return std::vector<unsigned char>(ms.begin(), ms.end());
-            - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "saveConfig\r\n"
-            - delay: 1s
-            - switch.turn_on: dfrobot_sensor
+            - script.execute:
+                id: dfrobot_send_config
+                cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", x, id(dfrobot_off_delay).state);'
+                save_delay_ms: 1000
 
   - platform: template
     name: Static Presence Sustain Sensitivity
@@ -248,38 +229,26 @@ button:
     id: set_dfrobot_distance
     entity_category: config
     on_press:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: !lambda |-
-            auto ms = str_sprintf("setRange %.1f %.1f\r\n", id(dfrobot_min_distance).state, id(dfrobot_max_distance).state);
-            return std::vector<unsigned char>(ms.begin(), ms.end());
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 1s
-      - switch.turn_on: dfrobot_sensor
- 
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: !lambda |-
+            const float min_d = std::min(id(dfrobot_min_distance).state, id(dfrobot_max_distance).state);
+            const float max_d = std::max(id(dfrobot_min_distance).state, id(dfrobot_max_distance).state);
+            return str_sprintf("setRange %.1f %.1f\r\n", min_d, max_d);
+          save_delay_ms: 1000
+
   - platform: template
     name: "Apply Static Sensitivity Settings"
     id: set_dfrobot_sensitivity
     entity_category: config
     on_press:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: !lambda |-
-            auto ms = str_sprintf("setSensitivity %d %d\r\n", (int)id(dfrobot_sustain_sensitivity).state, (int)id(dfrobot_trigger_sensitivity).state);
-            return std::vector<unsigned char>(ms.begin(), ms.end());
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 1s
-      - switch.turn_on: dfrobot_sensor
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: !lambda |-
+            return str_sprintf("setSensitivity %d %d\r\n",
+                               (int)id(dfrobot_sustain_sensitivity).state,
+                               (int)id(dfrobot_trigger_sensitivity).state);
+          save_delay_ms: 1000
 
   - platform: template
     name: Restart Static Presence Sensor
@@ -298,6 +267,7 @@ button:
     disabled_by_default: true
     entity_category: config
     on_press:
+      - script.wait: dfrobot_send_config
       - switch.turn_off: dfrobot_sensor
       - delay: 1s
       - uart.write:
@@ -350,25 +320,16 @@ output:
     id: dfrobot_led_output
     type: binary
     write_action:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
+      # Skip boot-time restore so every reboot does not stop the radar and
+      # write saveConfig to SEN0609 flash.
       - if:
           condition:
-            lambda: !lambda return state;
+            lambda: 'return id(dfrobot_initialized);'
           then:
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "setLedMode 1 0\r\n"
-          else:
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "setLedMode 1 1\r\n"
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: 3s
-      - switch.turn_on: dfrobot_sensor
+            - script.execute:
+                id: dfrobot_send_config
+                cmd: !lambda 'return state ? std::string("setLedMode 1 0\r\n") : std::string("setLedMode 1 1\r\n");'
+                save_delay_ms: 3000
 
 uart:
   - id: uart_bus_dfrobot
