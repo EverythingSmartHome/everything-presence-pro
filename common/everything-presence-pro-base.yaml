@@ -20,6 +20,12 @@ esphome:
                   blue: 100%
                   white: 0%
                   effect: "Network Connecting"
+    - priority: -100
+      then:
+        - lambda: |-
+            id(update_http_request).add_on_state_callback([]() {
+              id(manifest_check_seq)++;
+            });
 
 # Enable logging
 logger:
@@ -33,15 +39,35 @@ api:
         url: string
       then:
         - lambda: |-
-            ESP_LOGI("fw", "Setting update manifest URL: %s", url.c_str());
-            static std::string manifest_url;
-            manifest_url = url;
-            id(update_http_request).set_source_url(manifest_url.c_str());
-        - component.update: update_http_request
-        - delay: 1s
-        - update.perform:
-            id: update_http_request
-            force_update: true
+            const std::string manifest_url(url.c_str(), url.size());
+            const bool valid_scheme =
+                manifest_url.rfind("https://", 0) == 0 ||
+                manifest_url.rfind("http://", 0) == 0;
+            const bool has_ws = std::any_of(
+                manifest_url.begin(), manifest_url.end(),
+                [](unsigned char c) { return c <= ' '; });
+            const size_t scheme_end = manifest_url.find("://");
+            const size_t last_slash = manifest_url.rfind('/');
+            if (!valid_scheme || has_ws || scheme_end == std::string::npos ||
+                last_slash <= scheme_end + 3) {
+              ESP_LOGE("fw", "Rejecting invalid update manifest URL: %s", manifest_url.c_str());
+              return;
+            }
+            if (id(apply_manifest_url).is_running()) {
+              ESP_LOGW("fw", "Update manifest check already in progress; ignoring request");
+              return;
+            }
+            std::string expected = manifest_url.substr(0, last_slash + 1);
+            const std::string filename = manifest_url.substr(last_slash + 1);
+            static const std::string kManifestSuffix = "-manifest.json";
+            if (manifest_url.find("docs.everythingsmart.io/update/everything-presence-pro/") != std::string::npos &&
+                filename.size() > kManifestSuffix.size() &&
+                filename.compare(filename.size() - kManifestSuffix.size(),
+                                 kManifestSuffix.size(), kManifestSuffix) == 0) {
+              expected += filename.substr(0, filename.size() - kManifestSuffix.size()) + "/";
+            }
+            ESP_LOGI("fw", "Setting update manifest URL: %s", manifest_url.c_str());
+            id(apply_manifest_url).execute(manifest_url, expected);
     - action: get_build_flags
       then:
         - api.respond:
@@ -130,6 +156,18 @@ globals:
   - id: relay_pir_qualified
     type: bool
     initial_value: 'false'
+  - id: manifest_check_seq
+    type: uint32_t
+    initial_value: '0'
+  - id: manifest_check_before
+    type: uint32_t
+    initial_value: '0'
+  - id: manifest_matched
+    type: bool
+    initial_value: 'false'
+  - id: pending_firmware_variant
+    type: std::string
+    initial_value: '""'
 
 interval:
   - interval: 100ms
@@ -842,6 +880,94 @@ script:
       - delay: 500ms
       - light.turn_off: led_rgb
 
+  # Fetch an OTA manifest, wait for the async HTTP check to finish, verify the
+  # fetched firmware_url matches the expected target, and only then flash.
+  - id: apply_manifest_url
+    mode: single
+    parameters:
+      manifest_url: string
+      expected_match: string
+    then:
+      - lambda: |-
+          id(manifest_matched) = false;
+          id(manifest_check_before) = id(manifest_check_seq);
+          id(update_http_request).status_clear_error();
+          // Keep static storage so ESPHome 2026.10.x (which stores the raw pointer
+          // instead of copying it) never reads freed script-parameter memory.
+          static std::string s_manifest_url;
+          s_manifest_url = manifest_url;
+          ESP_LOGI("firmware", "Checking update manifest: %s", s_manifest_url.c_str());
+          id(update_http_request).set_source_url(s_manifest_url.c_str());
+      - component.update: update_http_request
+      - wait_until:
+          condition:
+            lambda: |-
+              return id(manifest_check_seq) != id(manifest_check_before) ||
+                     id(update_http_request).status_has_error();
+          timeout: 15s
+      - lambda: |-
+          const bool completed = id(manifest_check_seq) != id(manifest_check_before);
+          const bool has_error = id(update_http_request).status_has_error();
+          const auto &fw_url = id(update_http_request).update_info.firmware_url;
+          const bool matched = completed && !has_error && !fw_url.empty() &&
+              (expected_match.empty() || fw_url.find(expected_match) != std::string::npos);
+          id(manifest_matched) = matched;
+          if (!matched) {
+            ESP_LOGE("firmware",
+                     "Manifest check failed or did not match '%s' (completed=%d, error=%d, firmware_url='%s')",
+                     expected_match.c_str(), completed, has_error, fw_url.c_str());
+          }
+      - if:
+          condition:
+            lambda: 'return id(manifest_matched);'
+          then:
+            - update.perform:
+                id: update_http_request
+                force_update: true
+
+  - id: apply_selected_firmware
+    mode: single
+    then:
+      - logger.log: "Applying firmware update based on selected configuration"
+      - script.wait: apply_manifest_url
+      - lambda: |-
+          std::string variant = "everything-presence-pro-";
+          std::string network = id(firmware_network).current_option();
+          std::transform(network.begin(), network.end(), network.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          variant += network;
+          if (id(firmware_ble).current_option() == "Enabled") {
+            variant += "-ble";
+          }
+          if (id(firmware_co2).current_option() == "Enabled") {
+            variant += "-co2";
+          }
+          id(pending_firmware_variant) = variant;
+          const std::string https_url =
+              "https://docs.everythingsmart.io/update/everything-presence-pro/" + variant + "-manifest.json";
+          const std::string expected = "/" + variant + "/";
+          id(apply_manifest_url).execute(https_url, expected);
+      - script.wait: apply_manifest_url
+      - if:
+          condition:
+            lambda: 'return !id(manifest_matched);'
+          then:
+            - logger.log: "HTTPS manifest check failed; retrying with HTTP fallback"
+            - lambda: |-
+                const std::string &variant = id(pending_firmware_variant);
+                const std::string http_url =
+                    "http://docs.everythingsmart.io/update/everything-presence-pro/" + variant + "-manifest.json";
+                const std::string expected = "/" + variant + "/";
+                id(apply_manifest_url).execute(http_url, expected);
+            - script.wait: apply_manifest_url
+      - if:
+          condition:
+            lambda: 'return !id(manifest_matched);'
+          then:
+            - logger.log:
+                level: ERROR
+                format: "Aborting firmware update: neither HTTPS nor HTTP manifest check matched the selected variant"
+
 switch:
   - platform: gpio
     name: "Relay Output"
@@ -992,61 +1118,4 @@ button:
     id: apply_update
     entity_category: diagnostic
     on_press:
-      - logger.log: "Applying firmware update based on selected configuration"
-      - lambda: |-
-          // Build manifest URL based on selected options
-          static std::string base_url;
-          base_url = "https://docs.everythingsmart.io/update/everything-presence-pro/everything-presence-pro-";
-
-          // Add network type (required, lowercase)
-          std::string network = id(firmware_network).current_option();
-          std::transform(network.begin(), network.end(), network.begin(), ::tolower);
-          base_url += network;
-
-          // Add features in alphabetical order (ble before co2)
-          if (id(firmware_ble).current_option() == "Enabled") {
-            base_url += "-ble";
-          }
-
-          if (id(firmware_co2).current_option() == "Enabled") {
-            base_url += "-co2";
-          }
-
-          base_url += "-manifest.json";
-
-          ESP_LOGI("firmware", "Switching to manifest: %s", base_url.c_str());
-          id(update_http_request).set_source_url(base_url.c_str());
-      - component.update: update_http_request
-      - delay: 2s
-      - update.perform:
-          id: update_http_request
-          force_update: true
-      - logger.log: "Applying firmware update based on selected configuration - using http fallback"
-      - lambda: |-
-          // Build manifest URL based on selected options
-          static std::string base_url;
-          base_url = "http://docs.everythingsmart.io/update/everything-presence-pro/everything-presence-pro-";
-
-          // Add network type (required, lowercase)
-          std::string network = id(firmware_network).current_option();
-          std::transform(network.begin(), network.end(), network.begin(), ::tolower);
-          base_url += network;
-
-          // Add features in alphabetical order (ble before co2)
-          if (id(firmware_ble).current_option() == "Enabled") {
-            base_url += "-ble";
-          }
-
-          if (id(firmware_co2).current_option() == "Enabled") {
-            base_url += "-co2";
-          }
-
-          base_url += "-manifest.json";
-
-          ESP_LOGI("firmware", "Switching to manifest: %s", base_url.c_str());
-          id(update_http_request).set_source_url(base_url.c_str());
-      - component.update: update_http_request
-      - delay: 2s
-      - update.perform:
-          id: update_http_request
-          force_update: true
+      - script.execute: apply_selected_firmware
