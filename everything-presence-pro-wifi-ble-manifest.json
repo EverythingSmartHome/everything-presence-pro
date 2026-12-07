@@ -8,7 +8,7 @@
       "chipFamily": "ESP32",
       "ota": {
         "path": "everything-presence-pro-wifi-ble/everything-presence-pro-esp32.ota.bin",
-        "md5": "2345d9a49e232029be2d392f4cc3814f",
+        "md5": "3f780f9ccbda2e10f584b106eea4de92",
         "summary": "Firmware version 1.3.1 release weirdness; Auto-Clear Stuck Targets resets the LD2450 every second once triggered, freezing tracking until reboot; Release 1.3.2",
         "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.2"
       },
