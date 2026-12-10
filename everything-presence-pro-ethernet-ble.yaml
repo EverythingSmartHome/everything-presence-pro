@@ -35,6 +35,7 @@ packages:
 
 esphome:
   name: ${name}
+  min_version: "2026.8.0"
   friendly_name: ${friendly_name}
   name_add_mac_suffix: True
   on_boot:
