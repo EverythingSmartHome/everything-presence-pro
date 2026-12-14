@@ -1,17 +1,5 @@
-esphome:
-  on_boot:
-    # List form so this merges with the on_boot list in the variant YAMLs.
-    - priority: -100
-      then:
-        - globals.set:
-            id: dfrobot_initialized
-            value: 'true'
-
 globals:
   - id: dfrobot_factory_resetting
-    type: bool
-    initial_value: 'false'
-  - id: dfrobot_initialized
     type: bool
     initial_value: 'false'
 
@@ -22,6 +10,7 @@ script:
     mode: queued
     parameters:
       cmd: string
+      followup: string
       save_delay_ms: int
     then:
       - switch.turn_off: dfrobot_sensor
@@ -30,12 +19,48 @@ script:
           id: uart_bus_dfrobot
           data: !lambda |-
             return std::vector<unsigned char>(cmd.begin(), cmd.end());
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "saveConfig\r\n"
-      - delay: !lambda 'return static_cast<uint32_t>(save_delay_ms);'
+      - if:
+          condition:
+            lambda: 'return cmd == "resetCfg\r\n";'
+          then:
+            # resetCfg restores flash itself. Keep the queue busy until it finishes.
+            - delay: 3s
+          else:
+            - delay: 1s
+            - if:
+                condition:
+                  lambda: 'return !followup.empty();'
+                then:
+                  - uart.write:
+                      id: uart_bus_dfrobot
+                      data: !lambda |-
+                        return std::vector<unsigned char>(followup.begin(), followup.end());
+                  - delay: 1s
+            - uart.write:
+                id: uart_bus_dfrobot
+                data: "saveConfig\r\n"
+            - delay: !lambda 'return static_cast<uint32_t>(save_delay_ms);'
       - switch.turn_on: dfrobot_sensor
+
+  # Snapshot the slider values together, including restored values from older firmware.
+  - id: dfrobot_apply_range
+    parameters:
+      trigger_m: float
+      apply_bounds: bool
+    then:
+      - lambda: |-
+          const float a = id(dfrobot_min_distance).state;
+          const float b = id(dfrobot_max_distance).state;
+          const float hi = std::clamp(std::max(a, b), 2.4f, 20.0f);
+          const float lo = std::clamp(std::min(a, b), 0.6f, hi - 0.1f);
+          const float trigger = std::clamp(trigger_m, std::max(lo, 2.4f), hi);
+          const auto cmd = str_sprintf("setTrigRange %.1f\r\n", trigger);
+          if (apply_bounds) {
+            // The radar checks the trigger against its current range.
+            id(dfrobot_send_config).execute(str_sprintf("setRange %.1f %.1f\r\n", lo, hi), cmd, 1000);
+          } else {
+            id(dfrobot_send_config).execute(cmd, "", 1000);
+          }
 
 binary_sensor:
   - platform: gpio
@@ -75,11 +100,13 @@ switch:
       - script.execute:
           id: dfrobot_send_config
           cmd: "setUartOutput 1 1\r\n"
+          followup: ""
           save_delay_ms: 3000
     turn_off_action:
       - script.execute:
           id: dfrobot_send_config
           cmd: "setUartOutput 1 0\r\n"
+          followup: ""
           save_delay_ms: 3000
 
   - platform: template
@@ -94,11 +121,13 @@ switch:
       - script.execute:
           id: dfrobot_send_config
           cmd: "setUartOutput 2 1 1 1\r\n"
+          followup: ""
           save_delay_ms: 3000
     turn_off_action:
       - script.execute:
           id: dfrobot_send_config
           cmd: "setUartOutput 2 0\r\n"
+          followup: ""
           save_delay_ms: 3000
 
 number:
@@ -108,7 +137,7 @@ number:
     icon: mdi:arrow-left-right
     entity_category: config
     min_value: 0.6
-    max_value: 25
+    max_value: 19.9
     initial_value: 0.6
     optimistic: true
     step: 0.1
@@ -121,8 +150,8 @@ number:
     name: Static Presence Max Range
     icon: mdi:arrow-left-right
     entity_category: config
-    min_value: 0.6
-    max_value: 25
+    min_value: 2.4
+    max_value: 20
     initial_value: 6
     optimistic: true
     step: 0.1
@@ -135,8 +164,8 @@ number:
     icon: mdi:radar
     id: dfrobot_trigger_distance
     entity_category: config
-    min_value: 0
-    max_value: 25
+    min_value: 2.4
+    max_value: 20
     initial_value: 6
     optimistic: true
     step: 0.1
@@ -149,9 +178,9 @@ number:
             lambda: 'return !id(dfrobot_factory_resetting);'
           then:
             - script.execute:
-                id: dfrobot_send_config
-                cmd: !lambda 'return str_sprintf("setTrigRange %.1f\r\n", x);'
-                save_delay_ms: 1000
+                id: dfrobot_apply_range
+                trigger_m: !lambda 'return x;'
+                apply_bounds: false
 
   - platform: template
     name: Static Presence Timeout
@@ -174,6 +203,7 @@ number:
             - script.execute:
                 id: dfrobot_send_config
                 cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", id(dfrobot_on_delay).state, x);'
+                followup: ""
                 save_delay_ms: 1000
 
   - platform: template
@@ -197,6 +227,7 @@ number:
             - script.execute:
                 id: dfrobot_send_config
                 cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", x, id(dfrobot_off_delay).state);'
+                followup: ""
                 save_delay_ms: 1000
 
   - platform: template
@@ -230,12 +261,9 @@ button:
     entity_category: config
     on_press:
       - script.execute:
-          id: dfrobot_send_config
-          cmd: !lambda |-
-            const float min_d = std::min(id(dfrobot_min_distance).state, id(dfrobot_max_distance).state);
-            const float max_d = std::max(id(dfrobot_min_distance).state, id(dfrobot_max_distance).state);
-            return str_sprintf("setRange %.1f %.1f\r\n", min_d, max_d);
-          save_delay_ms: 1000
+          id: dfrobot_apply_range
+          trigger_m: !lambda 'return id(dfrobot_trigger_distance).state;'
+          apply_bounds: true
 
   - platform: template
     name: "Apply Static Sensitivity Settings"
@@ -248,6 +276,7 @@ button:
             return str_sprintf("setSensitivity %d %d\r\n",
                                (int)id(dfrobot_sustain_sensitivity).state,
                                (int)id(dfrobot_trigger_sensitivity).state);
+          followup: ""
           save_delay_ms: 1000
 
   - platform: template
@@ -267,14 +296,12 @@ button:
     disabled_by_default: true
     entity_category: config
     on_press:
-      - script.wait: dfrobot_send_config
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "resetCfg\r\n"
-      - delay: 3s
-      # Set flag to prevent set_actions from sending commands during reset
+      - script.execute:
+          id: dfrobot_send_config
+          cmd: "resetCfg\r\n"
+          followup: ""
+          save_delay_ms: 0
+      # Update optimistic values immediately so later queued edits use the defaults.
       - globals.set:
           id: dfrobot_factory_resetting
           value: 'true'
@@ -304,7 +331,6 @@ button:
       - globals.set:
           id: dfrobot_factory_resetting
           value: 'false'
-      - switch.turn_on: dfrobot_sensor
 
 light:
   - platform: binary
@@ -320,15 +346,19 @@ output:
     id: dfrobot_led_output
     type: binary
     write_action:
-      # Skip boot-time restore so every reboot does not stop the radar and
-      # write saveConfig to SEN0609 flash.
+      # The light can restore on its first loop, after on_boot has finished.
       - if:
           condition:
-            lambda: 'return id(dfrobot_initialized);'
+            lambda: |-
+              static bool restored = false;
+              if (restored) return true;
+              restored = true;
+              return false;
           then:
             - script.execute:
                 id: dfrobot_send_config
                 cmd: !lambda 'return state ? std::string("setLedMode 1 0\r\n") : std::string("setLedMode 1 1\r\n");'
+                followup: ""
                 save_delay_ms: 3000
 
 uart:
