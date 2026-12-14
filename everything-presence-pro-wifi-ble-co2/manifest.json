@@ -2,7 +2,7 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "263d6c902629e5e8466c7e022da28912",
+    "md5": "f813afa1c2c70187ba8549796378a530",
     "summary": "Fixes Wi-Fi dropouts on the Wi-Fi + Bluetooth builds: Bluetooth scanning no longer holds the shared radio continuously, so the device stays reachable in Home Assistant. Apply Update now reliably installs the firmware variant you selected. Bluetooth…",
     "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.3"
   },
