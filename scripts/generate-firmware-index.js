@@ -9,7 +9,7 @@
  * - Available firmware versions with device_config requirements
  * - Migration definitions
  *
- * Usage: node generate-firmware-index.js --version <version>
+ * Usage: node generate-firmware-index.js --version <version> [--summary <text>] [--output-dir <dir>]
  */
 
 const fs = require('fs');
@@ -19,28 +19,38 @@ const path = require('path');
 const PRODUCT_ID = 'everything-presence-pro';
 const PRODUCT_DISPLAY_NAME = 'Everything Presence Pro';
 const SCHEMA_VERSION = '1.0';
-const RELEASE_SUMMARY = 'Breaking change: Polygon zones only + automatic migration';
 const RELEASE_URL_BASE = 'https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v';
 
 // Parse command line arguments
-function parseArgs() {
-  const args = process.argv.slice(2);
+function parseArgs(argv = process.argv.slice(2)) {
   const result = {
     version: null,
+    summary: null,
     outputDir: '.'
   };
 
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--version' && args[i + 1]) {
-      result.version = args[i + 1];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--version' && argv[i + 1]) {
+      result.version = argv[i + 1];
       i++;
-    } else if (args[i] === '--output-dir' && args[i + 1]) {
-      result.outputDir = args[i + 1];
+    } else if (argv[i] === '--summary' && argv[i + 1] !== undefined) {
+      result.summary = argv[i + 1];
+      i++;
+    } else if (argv[i] === '--output-dir' && argv[i + 1]) {
+      result.outputDir = argv[i + 1];
       i++;
     }
   }
 
   return result;
+}
+
+function buildReleaseNotes(version, rawSummary) {
+  const summary = rawSummary && rawSummary.trim()
+    ? rawSummary.trim()
+    : `${PRODUCT_DISPLAY_NAME} v${version}`;
+  const separator = /[.!?…]$/.test(summary) ? ' ' : '. ';
+  return `${summary}${separator}Details: ${RELEASE_URL_BASE}${version}`;
 }
 
 /**
@@ -131,10 +141,9 @@ function findFirmwareFiles(dir) {
 /**
  * Main function to generate firmware index
  */
-function generateFirmwareIndex() {
-  const args = parseArgs();
+function generateFirmwareIndex(args = parseArgs()) {
   const version = args.version || '0.0.0';
-  const releaseNotes = `${RELEASE_SUMMARY}. Details: ${RELEASE_URL_BASE}${version}`;
+  const releaseNotes = buildReleaseNotes(version, args.summary);
 
   console.log(`Generating firmware index for ${PRODUCT_ID} v${version}`);
 
@@ -239,10 +248,20 @@ function generateFirmwareIndex() {
   return firmwareIndex;
 }
 
-// Run the script
-try {
-  generateFirmwareIndex();
-} catch (error) {
-  console.error('Error generating firmware index:', error.message);
-  process.exit(1);
+if (require.main === module) {
+  try {
+    generateFirmwareIndex();
+  } catch (error) {
+    console.error('Error generating firmware index:', error.message);
+    process.exit(1);
+  }
 }
+
+module.exports = {
+  parseArgs,
+  parseDeviceConfig,
+  parseManifestUrl,
+  generateVariantId,
+  buildReleaseNotes,
+  generateFirmwareIndex
+};
