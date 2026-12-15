@@ -267,7 +267,7 @@ binary_sensor:
 light:
   - platform: esp32_rmt_led_strip
     id: led_rgb
-    rgb_order: GRB
+    channel_colors: GRB
     pin:
       number: GPIO2
       ignore_strapping_warning: true
