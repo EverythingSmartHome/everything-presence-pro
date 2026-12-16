@@ -34,7 +34,7 @@ packages:
 
 esphome:
   name: ${name}
-  min_version: "2026.8.0"
+  min_version: "2026.10.0"
   friendly_name: ${friendly_name}
   name_add_mac_suffix: True
   on_boot:
@@ -60,7 +60,7 @@ wifi:
     then:
       - script.execute: control_leds
 
-esp32_improv:
+improv_ble:
   authorizer: none
 
 improv_serial:
