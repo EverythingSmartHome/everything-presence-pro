@@ -685,7 +685,12 @@ script:
                 id: led_rgb
                 effect: "Presence Glow"
           else:
-            # No presence - turn off
+            # No presence - clear active effect first so Presence Glow cannot
+            # re-trigger during the fade-out.
+            - light.turn_on:
+                id: led_rgb
+                effect: none
+            - delay: 50ms
             - light.turn_on:
                 id: led_rgb
                 brightness: 1%
@@ -736,133 +741,6 @@ script:
     then:
       # Default: just show presence (no CO2 sensor)
       - script.execute: control_leds_presence
-
-  # DEPRECATED - kept for backwards compatibility with CO2
-  # Smooth transition helper - fades out before changing state
-  - id: led_smooth_transition
-    parameters:
-      target_brightness: float
-      target_red: float
-      target_green: float
-      target_blue: float
-      target_effect: string
-    then:
-      # Always clear effects first to prevent them from continuing
-      - light.turn_on:
-          id: led_rgb
-          effect: none
-      - if:
-          condition:
-            light.is_on: led_rgb
-          then:
-            # Fade to 50% brightness first for smooth transition
-            - light.turn_on:
-                id: led_rgb
-                brightness: !lambda 'return 0.5 * id(led_brightness_multiplier).state;'
-                transition_length: 300ms
-            - delay: 300ms
-      # Now transition to target state with brightness multiplier applied
-      - light.turn_on:
-          id: led_rgb
-          brightness: !lambda 'return target_brightness * id(led_brightness_multiplier).state;'
-          red: !lambda 'return target_red;'
-          green: !lambda 'return target_green;'
-          blue: !lambda 'return target_blue;'
-          white: 0%
-          transition_length: 600ms
-      - delay: 650ms
-      - if:
-          condition:
-            lambda: 'return target_effect != "none";'
-          then:
-            - light.turn_on:
-                id: led_rgb
-                effect: !lambda 'return target_effect;'
-
-  # Smooth fade out helper
-  - id: led_fade_out
-    then:
-      - if:
-          condition:
-            light.is_on: led_rgb
-          then:
-            - light.turn_on:
-                id: led_rgb
-                brightness: 1%
-                transition_length: 500ms
-            - delay: 500ms
-            - light.turn_off: led_rgb
-
-  # Smooth fade in helper
-  - id: led_fade_in
-    parameters:
-      brightness: float
-      red: float
-      green: float
-      blue: float
-      effect: string
-    then:
-      # Clear any running effects first
-      - light.turn_on:
-          id: led_rgb
-          effect: none
-      - light.turn_on:
-          id: led_rgb
-          brightness: 1%
-          red: !lambda 'return red;'
-          green: !lambda 'return green;'
-          blue: !lambda 'return blue;'
-          white: 0%
-          transition_length: 0s
-      - delay: 50ms
-      - light.turn_on:
-          id: led_rgb
-          brightness: !lambda 'return brightness * id(led_brightness_multiplier).state;'
-          transition_length: 700ms
-      - delay: 750ms
-      - if:
-          condition:
-            lambda: 'return effect != "none";'
-          then:
-            - light.turn_on:
-                id: led_rgb
-                effect: !lambda 'return effect;'
-
-  - id: update_led_state
-    then:
-      - if:
-          condition:
-            lambda: 'return id(led_mode_select).current_option() == "Manual Control";'
-          then:
-            - logger.log: "Setting LED to Manual Control mode"
-            - script.execute: led_fade_out
-
-      - if:
-          condition:
-            lambda: 'return id(led_mode_select).current_option() == "Environmental";'
-          then:
-            - logger.log: "Setting LED to Environmental mode"
-            - script.execute: update_environmental_led
-
-      - if:
-          condition:
-            lambda: 'return id(led_mode_select).current_option() == "Presence";'
-          then:
-            - logger.log: "Setting LED to Presence mode"
-            # Check current occupancy and set appropriate state
-            - if:
-                condition:
-                  lambda: 'return id(occupancy).state;'
-                then:
-                  - script.execute:
-                      id: led_fade_in
-                      brightness: 0.55
-                      red: 0.0
-                      green: 1.0
-                      blue: 0.8
-                      effect: "Presence Glow"
-                else:
-                  - script.execute: led_fade_out
 
   # Placeholder script for environmental LED updates
   # Real implementation is in co2-base.yaml for CO2-enabled builds
