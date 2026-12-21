@@ -174,8 +174,8 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Detected version: $VERSION"
 
-      # Make sure a GitHub Release exists for this version so the OTA
-      # release_url resolves, and take its body as the OTA summary.
+      # Use the versioned Markdown for GitHub and its introduction for both
+      # update screens. Versions without a file keep the GitHub digest.
       # Idempotent: an existing release (including a hand-written body) is
       # never modified, so re-running for the same version is safe.
       - name: Ensure GitHub release exists
@@ -186,21 +186,34 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG="v${VERSION}"
+          SUMMARY=$(node scripts/release-notes.js "$VERSION")
+          NOTES=(--generate-notes)
+          if [ -n "$SUMMARY" ]; then
+            NOTES=(--notes-file "release-notes/${VERSION}.md")
+          fi
           if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
             echo "Release $TAG already exists; leaving it unchanged."
           elif gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
             echo "Tag $TAG exists without a release; creating release for the existing tag."
-            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
+            gh release create "$TAG" --verify-tag --title "$TAG" "${NOTES[@]}" \
               || echo "::warning::Could not create release $TAG (it may have been created concurrently)."
           else
             echo "Creating release $TAG at $GITHUB_SHA."
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" "${NOTES[@]}" \
               || echo "::warning::Could not create release $TAG (it may have been created concurrently)."
+          fi
+
+          RELEASE_URL="https://github.com/${GH_REPO}/releases/tag/${TAG}"
+          if [ -n "$SUMMARY" ]; then
+            # Stop if release creation failed and the link would be broken.
+            RELEASE_URL=$(gh release view "$TAG" --json url --jq '.url')
+            echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+            echo "summary=$SUMMARY" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           BODY_FILE="${RUNNER_TEMP}/release-body.md"
           : > "$BODY_FILE"
-          RELEASE_URL="https://github.com/${GH_REPO}/releases/tag/${TAG}"
           if gh release view "$TAG" --json body --jq '.body' > "$BODY_FILE"; then
             URL=$(gh release view "$TAG" --json url --jq '.url' || true)
             if [ -n "$URL" ]; then RELEASE_URL="$URL"; fi
