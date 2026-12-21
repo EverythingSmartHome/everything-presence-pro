@@ -28,6 +28,14 @@ jobs:
       - name: Run Node tests
         run: node --test scripts/*.test.js
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test native static presence controls
+        run: |
+          python -m pip install PyYAML
+          python scripts/test_sen0609.py
+
   # Ethernet variants
   publish-epp-ethernet:
     name: Publish Everything Presence Pro Ethernet

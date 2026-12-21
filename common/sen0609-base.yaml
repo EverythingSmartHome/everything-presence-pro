@@ -1,366 +1,4 @@
-globals:
-  - id: dfrobot_factory_resetting
-    type: bool
-    initial_value: 'false'
-
-script:
-  # Serialize all SEN0609 configuration writes so concurrent slider/switch
-  # changes cannot interleave sensorStop / saveConfig / sensorStart on UART.
-  - id: dfrobot_send_config
-    mode: queued
-    parameters:
-      cmd: string
-      followup: string
-      save_delay_ms: int
-    then:
-      - switch.turn_off: dfrobot_sensor
-      - delay: 1s
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: !lambda |-
-            return std::vector<unsigned char>(cmd.begin(), cmd.end());
-      - if:
-          condition:
-            lambda: 'return cmd == "resetCfg\r\n";'
-          then:
-            # resetCfg restores flash itself. Keep the queue busy until it finishes.
-            - delay: 3s
-          else:
-            - delay: 1s
-            - if:
-                condition:
-                  lambda: 'return !followup.empty();'
-                then:
-                  - uart.write:
-                      id: uart_bus_dfrobot
-                      data: !lambda |-
-                        return std::vector<unsigned char>(followup.begin(), followup.end());
-                  - delay: 1s
-            - uart.write:
-                id: uart_bus_dfrobot
-                data: "saveConfig\r\n"
-            - delay: !lambda 'return static_cast<uint32_t>(save_delay_ms);'
-      - switch.turn_on: dfrobot_sensor
-
-  # Snapshot the slider values together, including restored values from older firmware.
-  - id: dfrobot_apply_range
-    parameters:
-      trigger_m: float
-      apply_bounds: bool
-    then:
-      - lambda: |-
-          const float a = id(dfrobot_min_distance).state;
-          const float b = id(dfrobot_max_distance).state;
-          const float hi = std::clamp(std::max(a, b), 2.4f, 20.0f);
-          const float lo = std::clamp(std::min(a, b), 0.6f, hi - 0.1f);
-          const float trigger = std::clamp(trigger_m, std::max(lo, 2.4f), hi);
-          const auto cmd = str_sprintf("setTrigRange %.1f\r\n", trigger);
-          if (apply_bounds) {
-            // The radar checks the trigger against its current range.
-            id(dfrobot_send_config).execute(str_sprintf("setRange %.1f %.1f\r\n", lo, hi), cmd, 1000);
-          } else {
-            id(dfrobot_send_config).execute(cmd, "", 1000);
-          }
-
-binary_sensor:
-  - platform: gpio
-    name: Static Presence
-    id: dfrobot_presence
-    device_class: occupancy
-    pin:
-      number: GPIO34
-
-switch:
-  - platform: template
-    name: Static Presence Sensor Enable
-    id: dfrobot_sensor
-    disabled_by_default: False
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-    turn_on_action:
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "sensorStart\r\n"
-      - delay: 1s
-    turn_off_action:
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "sensorStop\r\n"
-      - delay: 1s
-
-  - platform: template
-    name: Static Presence Debug Output
-    id: dfrobot_uart_presence
-    entity_category: config
-    disabled_by_default: true
-    optimistic: true
-    restore_mode: DISABLED
-    turn_on_action:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: "setUartOutput 1 1\r\n"
-          followup: ""
-          save_delay_ms: 3000
-    turn_off_action:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: "setUartOutput 1 0\r\n"
-          followup: ""
-          save_delay_ms: 3000
-
-  - platform: template
-    name: Static Presence Target Output
-    id: dfrobot_uart_target
-    entity_category: config
-    disabled_by_default: true
-    optimistic: true
-    assumed_state: false
-    restore_mode: DISABLED
-    turn_on_action:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: "setUartOutput 2 1 1 1\r\n"
-          followup: ""
-          save_delay_ms: 3000
-    turn_off_action:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: "setUartOutput 2 0\r\n"
-          followup: ""
-          save_delay_ms: 3000
-
-number:
-  - platform: template
-    id: dfrobot_min_distance
-    name: Static Presence Min Range
-    icon: mdi:arrow-left-right
-    entity_category: config
-    min_value: 0.6
-    max_value: 19.9
-    initial_value: 0.6
-    optimistic: true
-    step: 0.1
-    restore_value: true
-    unit_of_measurement: m
-    mode: slider
-
-  - platform: template
-    id: dfrobot_max_distance
-    name: Static Presence Max Range
-    icon: mdi:arrow-left-right
-    entity_category: config
-    min_value: 2.4
-    max_value: 20
-    initial_value: 6
-    optimistic: true
-    step: 0.1
-    restore_value: true
-    unit_of_measurement: m
-    mode: slider
-
-  - platform: template
-    name: Static Presence Trigger Range
-    icon: mdi:radar
-    id: dfrobot_trigger_distance
-    entity_category: config
-    min_value: 2.4
-    max_value: 20
-    initial_value: 6
-    optimistic: true
-    step: 0.1
-    restore_value: true
-    unit_of_measurement: m
-    mode: slider
-    set_action:
-      - if:
-          condition:
-            lambda: 'return !id(dfrobot_factory_resetting);'
-          then:
-            - script.execute:
-                id: dfrobot_apply_range
-                trigger_m: !lambda 'return x;'
-                apply_bounds: false
-
-  - platform: template
-    name: Static Presence Timeout
-    icon: mdi:clock-end
-    entity_category: config
-    id: dfrobot_off_delay
-    min_value: 10
-    max_value: 600
-    initial_value: 15
-    optimistic: true
-    step: 5
-    restore_value: true
-    unit_of_measurement: seconds
-    mode: slider
-    set_action:
-      - if:
-          condition:
-            lambda: 'return !id(dfrobot_factory_resetting);'
-          then:
-            - script.execute:
-                id: dfrobot_send_config
-                cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", id(dfrobot_on_delay).state, x);'
-                followup: ""
-                save_delay_ms: 1000
-
-  - platform: template
-    name: Static Presence On Delay
-    icon: mdi:clock-start
-    id: dfrobot_on_delay
-    entity_category: config
-    min_value: 0
-    max_value: 2
-    initial_value: 0
-    optimistic: true
-    step: 0.25
-    restore_value: true
-    unit_of_measurement: seconds
-    mode: slider
-    set_action:
-      - if:
-          condition:
-            lambda: 'return !id(dfrobot_factory_resetting);'
-          then:
-            - script.execute:
-                id: dfrobot_send_config
-                cmd: !lambda 'return str_sprintf("setLatency %.2f %.0f\r\n", x, id(dfrobot_off_delay).state);'
-                followup: ""
-                save_delay_ms: 1000
-
-  - platform: template
-    name: Static Presence Sustain Sensitivity
-    icon: mdi:target-variant
-    id: dfrobot_sustain_sensitivity
-    entity_category: config
-    min_value: 0
-    max_value: 9
-    initial_value: 7
-    optimistic: true
-    step: 1
-    restore_value: true
-
-  - platform: template
-    name: Static Presence Trigger Sensitivity
-    icon: mdi:target-variant
-    id: dfrobot_trigger_sensitivity
-    entity_category: config
-    min_value: 0
-    max_value: 9
-    initial_value: 5
-    optimistic: true
-    step: 1
-    restore_value: true
-
-button:
-  - platform: template
-    name: "Apply Static Range Settings"
-    id: set_dfrobot_distance
-    entity_category: config
-    on_press:
-      - script.execute:
-          id: dfrobot_apply_range
-          trigger_m: !lambda 'return id(dfrobot_trigger_distance).state;'
-          apply_bounds: true
-
-  - platform: template
-    name: "Apply Static Sensitivity Settings"
-    id: set_dfrobot_sensitivity
-    entity_category: config
-    on_press:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: !lambda |-
-            return str_sprintf("setSensitivity %d %d\r\n",
-                               (int)id(dfrobot_sustain_sensitivity).state,
-                               (int)id(dfrobot_trigger_sensitivity).state);
-          followup: ""
-          save_delay_ms: 1000
-
-  - platform: template
-    name: Restart Static Presence Sensor
-    id: restart_dfrobot
-    entity_category: config
-    internal: true
-    on_press:
-      - uart.write:
-          id: uart_bus_dfrobot
-          data: "resetSystem\r\n"
-
-  - platform: template
-    name: Factory Reset Static Presence Sensor
-    icon: mdi:cog-counterclockwise
-    id: factory_reset_dfrobot
-    disabled_by_default: true
-    entity_category: config
-    on_press:
-      - script.execute:
-          id: dfrobot_send_config
-          cmd: "resetCfg\r\n"
-          followup: ""
-          save_delay_ms: 0
-      # Update optimistic values immediately so later queued edits use the defaults.
-      - globals.set:
-          id: dfrobot_factory_resetting
-          value: 'true'
-      # Reset all entity values to factory defaults
-      - number.set:
-          id: dfrobot_min_distance
-          value: 0.6
-      - number.set:
-          id: dfrobot_max_distance
-          value: 6
-      - number.set:
-          id: dfrobot_trigger_distance
-          value: 6
-      - number.set:
-          id: dfrobot_sustain_sensitivity
-          value: 7
-      - number.set:
-          id: dfrobot_trigger_sensitivity
-          value: 5
-      - number.set:
-          id: dfrobot_on_delay
-          value: 0
-      - number.set:
-          id: dfrobot_off_delay
-          value: 15
-      # Clear the flag
-      - globals.set:
-          id: dfrobot_factory_resetting
-          value: 'false'
-
-light:
-  - platform: binary
-    name: Static Presence LED
-    id: dfrobot_static_presence_led
-    restore_mode: RESTORE_DEFAULT_OFF
-    output: dfrobot_led_output
-    entity_category: config
-    disabled_by_default: False
-
-output:
-  - platform: template
-    id: dfrobot_led_output
-    type: binary
-    write_action:
-      # The light can restore on its first loop, after on_boot has finished.
-      - if:
-          condition:
-            lambda: |-
-              static bool restored = false;
-              if (restored) return true;
-              restored = true;
-              return false;
-          then:
-            - script.execute:
-                id: dfrobot_send_config
-                cmd: !lambda 'return state ? std::string("setLedMode 1 0\r\n") : std::string("setLedMode 1 1\r\n");'
-                followup: ""
-                save_delay_ms: 3000
-
+# The LD2450 uses its own UART. Only the native driver writes to the SEN0609.
 uart:
   - id: uart_bus_dfrobot
     tx_pin:
@@ -371,10 +9,340 @@ uart:
       ignore_strapping_warning: true
     rx_buffer_size: 512
     baud_rate: 9600
-    debug:
-      direction: BOTH
-      dummy_receiver: true
-      after:
-        delimiter: "\n"
-      sequence:
-        - lambda: UARTDebug::log_string(direction, bytes);
+
+dfrobot_sen0609:
+  id: radar
+  uart_id: uart_bus_dfrobot
+  model: SEN0609
+  mode: presence
+
+binary_sensor:
+  - platform: gpio
+    name: Static Presence
+    id: dfrobot_presence
+    device_class: occupancy
+    pin:
+      number: GPIO34
+
+sensor:
+  - platform: template
+    name: "Static Presence Effective Trigger Range"
+    id: dfrobot_effective_trigger_distance
+    unit_of_measurement: m
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    update_interval: never
+
+# Only persist pending edits, never assume the last ESP value is still on the
+# module. A negative draft means the slider follows radar readback.
+globals:
+  - id: draft_min
+    type: float
+    restore_value: true
+    initial_value: '-1'
+  - id: draft_max
+    type: float
+    restore_value: true
+    initial_value: '-1'
+  - id: draft_trigger
+    type: float
+    restore_value: true
+    initial_value: '-1'
+  - id: draft_hold
+    type: float
+    restore_value: true
+    initial_value: '-1'
+  - id: draft_sensitivity
+    type: float
+    restore_value: true
+    initial_value: '-1'
+  # The driver publishes synchronously on control and again on readback.
+  - id: submitting
+    type: bool
+    initial_value: 'false'
+
+script:
+  # query_params() shortens the hub's hold time to 100 ms. Schedule it
+  # near the end of the 1 s coalescing period so reads share the same stop.
+  - id: verify_settings
+    mode: restart
+    then:
+      - delay: 850ms
+      - lambda: id(radar).query_params();
+
+light:
+  - platform: binary
+    name: Static Presence LED
+    id: dfrobot_static_presence_led
+    restore_mode: RESTORE_DEFAULT_OFF
+    output: dfrobot_led_output
+    entity_category: config
+
+output:
+  - platform: template
+    id: dfrobot_led_output
+    type: binary
+    write_action:
+      - lambda: id(radar_led).control(state);
+
+switch:
+  - platform: dfrobot_sen0609
+    run_led:
+      id: radar_led
+      internal: true
+      restore_mode: RESTORE_DEFAULT_OFF
+
+number:
+  - platform: dfrobot_sen0609
+    min_range:
+      id: radar_min
+      internal: true
+      on_value:
+        - lambda: |-
+            if (id(submitting)) return;
+            id(dfrobot_min_distance).publish_state(id(draft_min) >= 0 ? id(draft_min) : x);
+    max_range:
+      id: radar_max
+      internal: true
+      on_value:
+        - lambda: |-
+            if (id(submitting)) return;
+            id(dfrobot_max_distance).publish_state(id(draft_max) >= 0 ? id(draft_max) : x);
+    trigger_range:
+      id: radar_trigger
+      internal: true
+      on_value:
+        - lambda: |-
+            if (id(submitting)) return;
+            id(dfrobot_effective_trigger_distance).publish_state(x);
+            id(dfrobot_trigger_distance).publish_state(id(draft_trigger) >= 0 ? id(draft_trigger) : x);
+    hold_sensitivity:
+      id: radar_hold
+      internal: true
+      on_value:
+        - lambda: |-
+            if (id(submitting)) return;
+            id(dfrobot_sustain_sensitivity).publish_state(id(draft_hold) >= 0 ? id(draft_hold) : x);
+    trigger_sensitivity:
+      id: radar_sensitivity
+      internal: true
+      on_value:
+        - lambda: |-
+            if (id(submitting)) return;
+            id(dfrobot_trigger_sensitivity).publish_state(id(draft_sensitivity) >= 0 ? id(draft_sensitivity) : x);
+    on_latency:
+      id: radar_on
+      internal: true
+      on_value:
+        - lambda: id(dfrobot_on_delay).publish_state(x);
+    off_latency:
+      id: radar_off
+      internal: true
+      on_value:
+        # Keep legacy readings below the slider minimum until the user edits it.
+        - lambda: id(dfrobot_off_delay).publish_state(x);
+
+  - platform: template
+    id: dfrobot_min_distance
+    name: Static Presence Min Range
+    icon: mdi:arrow-left-right
+    entity_category: config
+    min_value: 0.6
+    max_value: 19.9
+    step: 0.1
+    unit_of_measurement: m
+    mode: slider
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - lambda: |-
+          id(draft_min) = x;
+          id(dfrobot_min_distance).publish_state(x);
+
+  - platform: template
+    id: dfrobot_max_distance
+    name: Static Presence Max Range
+    icon: mdi:arrow-left-right
+    entity_category: config
+    min_value: 2.4
+    max_value: 20
+    step: 0.1
+    unit_of_measurement: m
+    mode: slider
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - lambda: |-
+          id(draft_max) = x;
+          id(dfrobot_max_distance).publish_state(x);
+
+  - platform: template
+    name: Static Presence Timeout
+    icon: mdi:clock-end
+    entity_category: config
+    id: dfrobot_off_delay
+    min_value: 10
+    max_value: 600
+    step: 5
+    unit_of_measurement: seconds
+    mode: slider
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - number.set:
+          id: radar_off
+          value: !lambda return x;
+      - script.execute: verify_settings
+
+  - platform: template
+    name: Static Presence On Delay
+    icon: mdi:clock-start
+    id: dfrobot_on_delay
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.25
+    unit_of_measurement: seconds
+    mode: slider
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - number.set:
+          id: radar_on
+          value: !lambda return x;
+      - script.execute: verify_settings
+
+  - platform: template
+    name: Static Presence Trigger Range
+    icon: mdi:radar
+    id: dfrobot_trigger_distance
+    entity_category: config
+    min_value: 2.4
+    max_value: 20
+    step: 0.1
+    unit_of_measurement: m
+    mode: slider
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - lambda: |-
+          // Pro applies a trigger immediately within the active bounds. If it
+          // needs a wider range, retain the request for Apply Static Range Settings instead.
+          if (!id(radar_min).has_state() || !id(radar_max).has_state() ||
+              !(x >= id(radar_min).state && x <= id(radar_max).state)) {
+            id(draft_trigger) = x;
+            id(dfrobot_trigger_distance).publish_state(x);
+            return;
+          }
+          id(draft_trigger) = -1;
+          id(dfrobot_trigger_distance).publish_state(x);
+          id(submitting) = true;
+          id(radar_trigger).make_call().set_value(x).perform();
+          id(submitting) = false;
+          id(verify_settings).execute();
+
+  - platform: template
+    name: Static Presence Sustain Sensitivity
+    icon: mdi:target-variant
+    id: dfrobot_sustain_sensitivity
+    entity_category: config
+    min_value: 0
+    max_value: 9
+    step: 1
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - lambda: |-
+          id(draft_hold) = x;
+          id(dfrobot_sustain_sensitivity).publish_state(x);
+
+  - platform: template
+    name: Static Presence Trigger Sensitivity
+    icon: mdi:target-variant
+    id: dfrobot_trigger_sensitivity
+    entity_category: config
+    min_value: 0
+    max_value: 9
+    step: 1
+    lambda: return {};
+    update_interval: never
+    set_action:
+      - lambda: |-
+          id(draft_sensitivity) = x;
+          id(dfrobot_trigger_sensitivity).publish_state(x);
+
+button:
+  - platform: template
+    name: Apply Static Range Settings
+    id: set_dfrobot_distance
+    entity_category: config
+    on_press:
+      - lambda: |-
+          float a = id(dfrobot_min_distance).state;
+          float b = id(dfrobot_max_distance).state;
+          float requested = id(dfrobot_trigger_distance).state;
+          if (!id(dfrobot_min_distance).has_state() || !id(dfrobot_max_distance).has_state() ||
+              !id(dfrobot_trigger_distance).has_state() || !std::isfinite(a) || !std::isfinite(b) || !std::isfinite(requested)) {
+            ESP_LOGW("radar", "Waiting for distance settings");
+            return;
+          }
+          // Normalise in tenths of a metre. Preserve a legacy hardware
+          // minimum below the slider floor until that minimum is changed.
+          int floor = a == id(radar_min).state && a < 0.6f ? 3 : 6;
+          int high = std::clamp(int(lroundf(std::max(a, b) * 10)), 24, 200);
+          int low = std::clamp(int(lroundf(std::min(a, b) * 10)), floor, high - 1);
+          int target = std::clamp(int(lroundf(requested * 10)), std::max(24, low), high);
+          float trigger = target / 10.0f;
+
+          // Native validation checks each edit against the other two values.
+          // Widen the cached interval first, including for legacy trigger > max.
+          // All calls are synchronous, so only the final pair reaches UART.
+          using namespace dfrobot_sen0609;
+          id(submitting) = true;
+          id(radar).control_number(NUMBER_MAX_RANGE, 25.0f);
+          id(radar).control_number(NUMBER_MIN_RANGE, 0.6f);
+          id(radar).control_number(NUMBER_TRIGGER_RANGE, trigger);
+          id(radar).control_number(NUMBER_MIN_RANGE, low / 10.0f);
+          id(radar).control_number(NUMBER_MAX_RANGE, high / 10.0f);
+          id(submitting) = false;
+          id(draft_min) = id(draft_max) = -1;
+          id(draft_trigger) = fabsf(trigger - requested) > 0.05f ? requested : -1;
+          id(verify_settings).execute();
+
+  - platform: template
+    name: Apply Static Sensitivity Settings
+    id: set_dfrobot_sensitivity
+    entity_category: config
+    on_press:
+      - lambda: |-
+          const float hold = id(dfrobot_sustain_sensitivity).state;
+          const float trigger = id(dfrobot_trigger_sensitivity).state;
+          if (!id(dfrobot_sustain_sensitivity).has_state() || !id(dfrobot_trigger_sensitivity).has_state() ||
+              !std::isfinite(hold) || !std::isfinite(trigger)) return;
+          id(submitting) = true;
+          id(radar_hold).make_call().set_value(hold).perform();
+          id(radar_sensitivity).make_call().set_value(trigger).perform();
+          id(submitting) = false;
+          id(draft_hold) = id(draft_sensitivity) = -1;
+          id(verify_settings).execute();
+
+  - platform: template
+    name: Restart Static Presence Sensor
+    id: restart_dfrobot
+    entity_category: config
+    internal: true
+    on_press:
+      - lambda: id(radar).restart();
+
+  - platform: template
+    name: Factory Reset Static Presence Sensor
+    icon: mdi:cog-counterclockwise
+    id: factory_reset_dfrobot
+    disabled_by_default: true
+    entity_category: config
+    on_press:
+      - script.stop: verify_settings
+      - lambda: |-
+          id(draft_min) = id(draft_max) = id(draft_trigger) = -1;
+          id(draft_hold) = id(draft_sensitivity) = -1;
+          id(radar).factory_reset();
