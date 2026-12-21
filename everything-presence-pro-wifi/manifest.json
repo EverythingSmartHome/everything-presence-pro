@@ -2,7 +2,7 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "f98cef183cda786c716783793d03c07c",
+    "md5": "397a5b36109665f5f9d090150f4687cd",
     "summary": "Fix SEN0609/LD2450 boot flash writes, UART command races, and firmware ACK parsing; Restore continuous Bluetooth scanning on Presence Pro Ethernet builds; Replace deprecated rgb_order with channel_colors and require ESPHome 2026.8.0; Release 1.3.4",
     "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.4"
   },
