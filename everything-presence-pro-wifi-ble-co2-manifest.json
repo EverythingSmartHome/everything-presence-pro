@@ -1,6 +1,6 @@
 {
   "name": "Everything Presence Pro WiFi BLE CO₂",
-  "version": "1.3.4",
+  "version": "1.4.0",
   "home_assistant_domain": "esphome",
   "new_install_skip_erase": false,
   "builds": [
@@ -8,9 +8,9 @@
       "chipFamily": "ESP32",
       "ota": {
         "path": "everything-presence-pro-wifi-ble-co2/everything-presence-pro-esp32.ota.bin",
-        "md5": "d6e07b01e787b3600db5fdfe168deb33",
-        "summary": "Fix SEN0609/LD2450 boot flash writes, UART command races, and firmware ACK parsing; Restore continuous Bluetooth scanning on Presence Pro Ethernet builds; Replace deprecated rgb_order with channel_colors and require ESPHome 2026.8.0; Release 1.3.4",
-        "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.4"
+        "md5": "ccf5080c90b40a957c6949e07d13de54",
+        "summary": "Breaking change — If you disabled Static Presence, it will turn back on. This update removes the off switch. Check occupancy automations, relay rules and assumed presence before updating. The Pro now reads radar settings and groups rapid edits.",
+        "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.4.0"
       },
       "parts": [
         {

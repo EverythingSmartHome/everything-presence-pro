@@ -2,9 +2,9 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "348f0c337de814adc2a686826b02abb0",
-    "summary": "Fix SEN0609/LD2450 boot flash writes, UART command races, and firmware ACK parsing; Restore continuous Bluetooth scanning on Presence Pro Ethernet builds; Replace deprecated rgb_order with channel_colors and require ESPHome 2026.8.0; Release 1.3.4",
-    "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.3.4"
+    "md5": "87c7fbb2a993f0e0f53c926474daa7cd",
+    "summary": "Breaking change — If you disabled Static Presence, it will turn back on. This update removes the off switch. Check occupancy automations, relay rules and assumed presence before updating. The Pro now reads radar settings and groups rapid edits.",
+    "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.4.0"
   },
   "parts": [
     {
