@@ -1445,7 +1445,7 @@ uart:
           bool any_detected = p1_detected || p2_detected || p3_detected;
           bool detected_now[3] = {p1_detected, p2_detected, p3_detected};
           bool ap_enabled = id(ld2450_assumed_presence).state;
-          bool static_present = id(dfrobot_sensor).state && id(dfrobot_presence).state;
+          bool static_present = id(dfrobot_presence).state;
           unsigned long hold_ms = (unsigned long)(id(assume_present_timeout_s).state * 1000.0f);
           bool hold_active = id(assumed_present_hold_active);
           unsigned long hold_until = id(assumed_present_until_ms);
