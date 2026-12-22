@@ -60,7 +60,7 @@ wifi:
     then:
       - script.execute: control_leds
 
-esp32_improv:
+improv_ble:
   authorizer: none
 
 improv_serial:
