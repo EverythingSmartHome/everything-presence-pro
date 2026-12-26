@@ -2,7 +2,7 @@
   "chipFamily": "ESP32",
   "ota": {
     "path": "everything-presence-pro-esp32.ota.bin",
-    "md5": "94329cd16698e0ccbfd61d1f0a82b4d8",
+    "md5": "ed6d938b1e7faa5acf1a62b3f4a3764f",
     "summary": "Breaking change — If you disabled Static Presence, it will turn back on. This update removes the off switch. Check occupancy automations, relay rules and assumed presence before updating. The Pro now reads radar settings and groups rapid edits.",
     "release_url": "https://github.com/EverythingSmartHome/everything-presence-pro/releases/tag/v1.4.0"
   },
